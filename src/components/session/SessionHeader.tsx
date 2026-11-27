@@ -13,9 +13,11 @@ interface SessionHeaderProps {
   chimesEnabled: boolean;
   silentMode: boolean;
   micStatus: RecorderStatus;
+  isVoiceActive: boolean;
+  isMicSilentWarning: boolean;
+  micVerified: boolean;
   onToggleChimes: () => void;
-  onToggleSilentMode: () => void;
-  onRetryMicPermission: () => void;
+  onOpenMicCheck: () => void;
   onSkipPhase: () => void;
   onExitSession: () => void;
 }
@@ -35,9 +37,11 @@ export const SessionHeader: React.FC<SessionHeaderProps> = ({
   chimesEnabled,
   silentMode,
   micStatus,
+  isVoiceActive,
+  isMicSilentWarning,
+  micVerified,
   onToggleChimes,
-  onToggleSilentMode,
-  onRetryMicPermission,
+  onOpenMicCheck,
   onSkipPhase,
   onExitSession,
 }) => {
@@ -45,14 +49,6 @@ export const SessionHeader: React.FC<SessionHeaderProps> = ({
   const pillarMeta = PILLAR_META[pillar];
   const isSilentOrBlocked =
     silentMode || micStatus === 'denied' || micStatus === 'unsupported';
-
-  const handleMicButtonClick = () => {
-    if (!silentMode && micStatus === 'denied') {
-      onRetryMicPermission();
-    } else {
-      onToggleSilentMode();
-    }
-  };
 
   return (
     <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur dark:border-slate-800 dark:bg-slate-900/95">
@@ -88,39 +84,56 @@ export const SessionHeader: React.FC<SessionHeaderProps> = ({
 
             <button
               type="button"
-              onClick={handleMicButtonClick}
+              onClick={onOpenMicCheck}
               title={
                 silentMode
-                  ? 'Đang bật Chế độ yên tĩnh (Không dùng Mic)'
-                  : micStatus === 'denied'
-                    ? 'Không có quyền Mic — bấm để thử cấp quyền lại'
-                    : micStatus === 'unsupported'
-                      ? 'Trình duyệt không hỗ trợ ghi âm'
-                      : 'Chế độ Có Mic (bấm để chuyển sang Chế độ yên tĩnh)'
+                  ? 'Đang bật Chế độ yên tĩnh — bấm để kiểm tra hoặc bật lại Mic'
+                  : isMicSilentWarning
+                    ? 'Chưa nhận được tiếng nói — bấm để kiểm tra hoặc đổi Mic'
+                    : micStatus === 'denied'
+                      ? 'Không có quyền Mic — bấm để kiểm tra và cấp quyền'
+                      : micStatus === 'unsupported'
+                        ? 'Trình duyệt không hỗ trợ ghi âm'
+                        : 'Bấm để kiểm tra Micro hoặc đổi thiết bị thu âm'
               }
-              className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-xs font-medium transition ${
-                isSilentOrBlocked
+              className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2 text-xs font-medium transition ${
+                isSilentOrBlocked || isMicSilentWarning
                   ? 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
                   : micStatus === 'recording'
-                    ? 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
-                    : 'border-slate-200 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                    ? isVoiceActive
+                      ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                      : 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
+                    : micVerified
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
               }`}
             >
               {isSilentOrBlocked ? (
                 <MicOff className="h-3.5 w-3.5 shrink-0" />
               ) : (
-                <Mic className="h-3.5 w-3.5 shrink-0" />
+                <span className="relative flex items-center">
+                  <Mic className="h-3.5 w-3.5 shrink-0" />
+                  {isVoiceActive && (
+                    <span className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-slate-900" />
+                  )}
+                </span>
               )}
               <span className="hidden md:inline">
                 {silentMode
                   ? 'Yên tĩnh'
-                  : micStatus === 'recording'
-                    ? 'Đang thu'
-                    : micStatus === 'denied'
-                      ? 'Tắt Mic (Fallback)'
-                      : micStatus === 'unsupported'
-                        ? 'Không hỗ trợ Mic'
-                        : 'Mic Sẵn sàng'}
+                  : micStatus === 'denied'
+                    ? 'Lỗi Mic'
+                    : micStatus === 'unsupported'
+                      ? 'Không hỗ trợ'
+                      : isMicSilentWarning
+                        ? 'Chưa nghe thấy'
+                        : micStatus === 'recording'
+                          ? isVoiceActive
+                            ? 'Đang nhận giọng'
+                            : 'Đang thu'
+                          : micVerified
+                            ? 'Mic OK'
+                            : 'Kiểm tra Mic'}
               </span>
             </button>
 

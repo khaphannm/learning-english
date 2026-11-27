@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { MicCheckModal } from '../components/MicCheckModal';
 import { PhaseInput } from '../components/session/PhaseInput';
 import { PhaseReflex } from '../components/session/PhaseReflex';
 import { PhaseReview } from '../components/session/PhaseReview';
@@ -41,6 +42,8 @@ export const SessionPage: React.FC = () => {
     settings,
     currentStreak,
     sessionsThisWeek,
+    micVerified,
+    setMicVerified,
     toggleChunkInBank,
     addCustomChunk,
     logSession,
@@ -85,22 +88,36 @@ export const SessionPage: React.FC = () => {
     getPhaseDuration(phases[0] ?? 'input')
   );
   const [round3Clip, setRound3Clip] = useState<RecordedClip | null>(null);
+  const [squeezerClips, setSqueezerClips] = useState<RecordedClip[]>([]);
   const [phase2Clips, setPhase2Clips] = useState<RecordedClip[]>([]);
 
   const [isSpeakingActive, setIsSpeakingActive] = useState(false);
   const [activeSpeakingSeconds, setActiveSpeakingSeconds] = useState(0);
+  const [isMicCheckOpen, setIsMicCheckOpen] = useState(false);
 
   const {
     status: micStatus,
+    inputLevel,
+    isVoiceActive,
+    hadVoiceInClip,
+    isMicSilentWarning,
+    activeDeviceLabel,
+    prepareMic,
     startRecording,
     stopRecording,
     abortRecording,
     releaseMicStream,
-    retryPermission,
-  } = useRecorder(settings.silentMode);
+  } = useRecorder(settings.silentMode, settings.micDeviceId);
 
   const micStatusRef = useRef(micStatus);
   micStatusRef.current = micStatus;
+
+  // Mark session mic as verified once voice is actively detected
+  useEffect(() => {
+    if (hadVoiceInClip) {
+      setMicVerified(true);
+    }
+  }, [hadVoiceInClip, setMicVerified]);
 
   // Release hardware mic stream whenever not in speaking drills
   useEffect(() => {
@@ -123,8 +140,25 @@ export const SessionPage: React.FC = () => {
     return () => window.clearInterval(interval);
   }, [isSpeakingActive]);
 
+  const handleOpenMicCheck = useCallback(() => {
+    abortRecording();
+    releaseMicStream();
+    setIsMicCheckOpen(true);
+  }, [abortRecording, releaseMicStream]);
+
+  const handleCloseMicCheck = useCallback(() => {
+    setIsMicCheckOpen(false);
+    if (!settings.silentMode && (currentPhase === 'reflex' || currentPhase === 'squeezer')) {
+      void prepareMic();
+    }
+  }, [settings.silentMode, currentPhase, prepareMic]);
+
   const handlePhase2ClipRecorded = useCallback((clip: RecordedClip) => {
     setPhase2Clips((prev) => [clip, ...prev]);
+  }, []);
+
+  const handleSqueezerRoundClipRecorded = useCallback((clip: RecordedClip) => {
+    setSqueezerClips((prev) => [clip, ...prev]);
   }, []);
 
   const goToNextPhase = useCallback(async () => {
@@ -154,20 +188,21 @@ export const SessionPage: React.FC = () => {
     }
   }, [currentPhase, phaseIndex, phases.length, settings.chimesEnabled, stopRecording]);
 
-  // Phase countdown timer (auto-advances phases 1-3; phase 4 stops at 00:00)
+  // Phase countdown timer (pauses while MicCheckModal is open; auto-advances phases 1-3)
   useEffect(() => {
+    if (isMicCheckOpen) return;
     const interval = window.setInterval(() => {
       setPhaseSecondsLeft((prev) => Math.max(0, prev - 1));
     }, 1000);
 
     return () => window.clearInterval(interval);
-  }, [currentPhase]);
+  }, [currentPhase, isMicCheckOpen]);
 
   useEffect(() => {
-    if (currentPhase !== 'review' && phaseSecondsLeft === 0) {
+    if (currentPhase !== 'review' && phaseSecondsLeft === 0 && !isMicCheckOpen) {
       void goToNextPhase();
     }
-  }, [currentPhase, phaseSecondsLeft, goToNextPhase]);
+  }, [currentPhase, phaseSecondsLeft, isMicCheckOpen, goToNextPhase]);
 
   const handleCompleteSqueezer = useCallback(
     (clip: RecordedClip | null) => {
@@ -218,9 +253,11 @@ export const SessionPage: React.FC = () => {
         chimesEnabled={settings.chimesEnabled}
         silentMode={settings.silentMode}
         micStatus={micStatus}
+        isVoiceActive={isVoiceActive}
+        isMicSilentWarning={isMicSilentWarning}
+        micVerified={micVerified}
         onToggleChimes={handleToggleChimes}
-        onToggleSilentMode={() => updateSettings({ silentMode: !settings.silentMode })}
-        onRetryMicPermission={() => void retryPermission()}
+        onOpenMicCheck={handleOpenMicCheck}
         onSkipPhase={() => void goToNextPhase()}
         onExitSession={handleExitSession}
       />
@@ -231,8 +268,10 @@ export const SessionPage: React.FC = () => {
             pack={pack}
             featuredChunks={featuredChunks}
             settings={settings}
+            micVerified={micVerified}
             onUpdateSettings={updateSettings}
             onToggleChunkInBank={toggleChunkInBank}
+            onOpenMicCheck={handleOpenMicCheck}
             onCompletePhase={() => void goToNextPhase()}
           />
         )}
@@ -243,9 +282,17 @@ export const SessionPage: React.FC = () => {
             mode={mode}
             settings={settings}
             micStatus={micStatus}
+            inputLevel={inputLevel}
+            isVoiceActive={isVoiceActive}
+            hadVoiceInClip={hadVoiceInClip}
+            isMicSilentWarning={isMicSilentWarning}
+            activeDeviceLabel={activeDeviceLabel}
+            isMicCheckOpen={isMicCheckOpen}
+            prepareMic={prepareMic}
             startRecording={startRecording}
             stopRecording={stopRecording}
             abortRecording={abortRecording}
+            onOpenMicCheck={handleOpenMicCheck}
             onClipRecorded={handlePhase2ClipRecorded}
             onSpeakingTick={setIsSpeakingActive}
             onCompletePhase={() => void goToNextPhase()}
@@ -258,9 +305,18 @@ export const SessionPage: React.FC = () => {
             featuredChunks={featuredChunks}
             settings={settings}
             micStatus={micStatus}
+            inputLevel={inputLevel}
+            isVoiceActive={isVoiceActive}
+            hadVoiceInClip={hadVoiceInClip}
+            isMicSilentWarning={isMicSilentWarning}
+            activeDeviceLabel={activeDeviceLabel}
+            isMicCheckOpen={isMicCheckOpen}
+            prepareMic={prepareMic}
             startRecording={startRecording}
             stopRecording={stopRecording}
             abortRecording={abortRecording}
+            onOpenMicCheck={handleOpenMicCheck}
+            onRoundClipRecorded={handleSqueezerRoundClipRecorded}
             onSpeakingTick={setIsSpeakingActive}
             onCompleteSqueezer={handleCompleteSqueezer}
           />
@@ -272,9 +328,11 @@ export const SessionPage: React.FC = () => {
             mode={mode}
             speakingMinutes={estimatedSpeakingMinutes}
             round3Clip={round3Clip}
+            squeezerClips={squeezerClips}
             phase2Clips={phase2Clips}
             currentStreak={currentStreak}
             sessionsThisWeek={sessionsThisWeek}
+            onOpenMicCheck={handleOpenMicCheck}
             onAddCustomChunk={addCustomChunk}
             onLogSession={logSession}
             onSessionCompleteSound={() => playSessionCompleteChime(settings.chimesEnabled)}
@@ -282,6 +340,8 @@ export const SessionPage: React.FC = () => {
           />
         )}
       </main>
+
+      <MicCheckModal isOpen={isMicCheckOpen} onClose={handleCloseMicCheck} />
     </div>
   );
 };

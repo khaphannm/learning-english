@@ -1,18 +1,35 @@
-import React, { useEffect, useState } from 'react';
-import { ArrowRight, Mic, MicOff, RotateCcw, Sparkles, Volume2 } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  Mic,
+  MicOff,
+  RotateCcw,
+  Sparkles,
+  Volume2,
+} from 'lucide-react';
 import { RecordedClip, RecorderStatus, StartRecordingMeta } from '../../hooks/useRecorder';
 import { useTTS } from '../../hooks/useTTS';
 import { AppSettings, DailyLessonPack, SessionMode } from '../../types';
 import { playCountdownTick, playStartSpeakingChime } from '../../utils/sound';
+import { VoiceLevelBars } from '../MicCheckModal';
 
 interface PhaseReflexProps {
   pack: DailyLessonPack;
   mode: SessionMode;
   settings: AppSettings;
   micStatus: RecorderStatus;
+  inputLevel: number;
+  isVoiceActive: boolean;
+  hadVoiceInClip: boolean;
+  isMicSilentWarning: boolean;
+  activeDeviceLabel: string;
+  isMicCheckOpen: boolean;
+  prepareMic: () => Promise<boolean>;
   startRecording: (meta: StartRecordingMeta) => Promise<boolean>;
   stopRecording: () => Promise<RecordedClip | null>;
   abortRecording: () => void;
+  onOpenMicCheck: () => void;
   onClipRecorded: (clip: RecordedClip) => void;
   onSpeakingTick: (isSpeaking: boolean) => void;
   onCompletePhase: () => void;
@@ -28,9 +45,17 @@ export const PhaseReflex: React.FC<PhaseReflexProps> = ({
   mode,
   settings,
   micStatus,
+  inputLevel,
+  isVoiceActive,
+  hadVoiceInClip,
+  isMicSilentWarning,
+  activeDeviceLabel,
+  isMicCheckOpen,
+  prepareMic,
   startRecording,
   stopRecording,
   abortRecording,
+  onOpenMicCheck,
   onClipRecorded,
   onSpeakingTick,
   onCompletePhase,
@@ -44,11 +69,42 @@ export const PhaseReflex: React.FC<PhaseReflexProps> = ({
   const [lastClip, setLastClip] = useState<RecordedClip | null>(null);
 
   const tts = useTTS(settings.preferredLang, settings.voiceURI);
+  const advancingRef = useRef(false);
+
+  // Pre-warm mic stream during countdown so speaking never clips the first second
+  useEffect(() => {
+    if (!settings.silentMode && !isMicCheckOpen && micStatus === 'idle') {
+      void prepareMic();
+    }
+  }, [settings.silentMode, isMicCheckOpen, micStatus, prepareMic]);
+
+  // If user closed MicCheckModal while in speaking stage, resume recording
+  useEffect(() => {
+    if (
+      !isMicCheckOpen &&
+      stage === 'speaking' &&
+      !settings.silentMode &&
+      micStatus === 'ready'
+    ) {
+      void startRecording({
+        label: `Pha 2 • Câu ${questionIndex + 1}/${questions.length}`,
+        phase: 'reflex',
+      });
+    }
+  }, [
+    isMicCheckOpen,
+    stage,
+    settings.silentMode,
+    micStatus,
+    questionIndex,
+    questions.length,
+    startRecording,
+  ]);
 
   useEffect(() => {
-    onSpeakingTick(stage === 'speaking');
+    onSpeakingTick(stage === 'speaking' && !isMicCheckOpen);
     return () => onSpeakingTick(false);
-  }, [stage, onSpeakingTick]);
+  }, [stage, isMicCheckOpen, onSpeakingTick]);
 
   useEffect(() => {
     return () => {
@@ -70,22 +126,27 @@ export const PhaseReflex: React.FC<PhaseReflexProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stage, questionIndex, autoSpeakPrompt]);
 
-  // Strict 3-2-1 Countdown (NO pause button during countdown to break internal translation)
+  // Reset countdown when entering countdown for a question
   useEffect(() => {
     if (stage !== 'countdown') return;
-
+    advancingRef.current = false;
     setCountdownLeft(COUNTDOWN_SECONDS);
     playCountdownTick(settings.chimesEnabled, COUNTDOWN_SECONDS);
+  }, [stage, questionIndex, settings.chimesEnabled]);
+
+  // Strict 3-2-1 Countdown (NO pause button during countdown; holds only while requesting mic or modal open)
+  useEffect(() => {
+    if (stage !== 'countdown' || isMicCheckOpen || micStatus === 'requesting') return;
 
     const interval = window.setInterval(() => {
       setCountdownLeft((prev) => Math.max(0, prev - 1));
     }, 1000);
 
     return () => window.clearInterval(interval);
-  }, [stage, questionIndex, settings.chimesEnabled]);
+  }, [stage, questionIndex, isMicCheckOpen, micStatus]);
 
   useEffect(() => {
-    if (stage !== 'countdown') return;
+    if (stage !== 'countdown' || isMicCheckOpen || micStatus === 'requesting') return;
     if (countdownLeft === 2 || countdownLeft === 1) {
       playCountdownTick(settings.chimesEnabled, countdownLeft);
     } else if (countdownLeft === 0) {
@@ -97,9 +158,20 @@ export const PhaseReflex: React.FC<PhaseReflexProps> = ({
         phase: 'reflex',
       });
     }
-  }, [stage, countdownLeft, questionIndex, questions.length, settings.chimesEnabled, startRecording]);
+  }, [
+    stage,
+    countdownLeft,
+    questionIndex,
+    questions.length,
+    settings.chimesEnabled,
+    isMicCheckOpen,
+    micStatus,
+    startRecording,
+  ]);
 
   const advanceQuestion = async () => {
+    if (advancingRef.current) return;
+    advancingRef.current = true;
     tts.stop();
     const clip = await stopRecording();
     if (clip) {
@@ -117,14 +189,14 @@ export const PhaseReflex: React.FC<PhaseReflexProps> = ({
   };
 
   useEffect(() => {
-    if (stage !== 'speaking') return;
+    if (stage !== 'speaking' || isMicCheckOpen || micStatus === 'requesting') return;
 
     const interval = window.setInterval(() => {
       setSpeakLeft((prev) => Math.max(0, prev - 1));
     }, 1000);
 
     return () => window.clearInterval(interval);
-  }, [stage, questionIndex]);
+  }, [stage, questionIndex, isMicCheckOpen, micStatus]);
 
   useEffect(() => {
     if (stage === 'speaking' && speakLeft === 0) {
@@ -136,6 +208,7 @@ export const PhaseReflex: React.FC<PhaseReflexProps> = ({
   const handleRestartDrill = () => {
     tts.stop();
     abortRecording();
+    advancingRef.current = false;
     setQuestionIndex(0);
     setStage('countdown');
   };
@@ -160,6 +233,11 @@ export const PhaseReflex: React.FC<PhaseReflexProps> = ({
             <p className="mb-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300">
               Nghe nhanh câu trả lời cuối ({lastClip.label}):
             </p>
+            {!lastClip.hadVoice && (
+              <p className="mb-2 text-xs font-medium text-amber-700 dark:text-amber-300">
+                ⚠️ Bản thu này chưa nhận được tiếng nói rõ — bạn có thể bấm Kiểm tra Micro ở góc trên.
+              </p>
+            )}
             <audio controls src={lastClip.url} className="h-9 w-full" />
           </div>
         )}
@@ -193,6 +271,8 @@ export const PhaseReflex: React.FC<PhaseReflexProps> = ({
   const progressPct = Math.round(
     ((questionIndex + (stage === 'speaking' ? 0.5 : 0)) / questions.length) * 100
   );
+
+  const ringScale = micStatus === 'recording' ? 1 + (inputLevel / 100) * 0.45 : 1;
 
   return (
     <div className="mx-auto max-w-2xl space-y-4 sm:space-y-5">
@@ -253,15 +333,30 @@ export const PhaseReflex: React.FC<PhaseReflexProps> = ({
               {countdownLeft}
             </div>
             <p className="mt-4 text-center text-sm font-medium text-amber-700 dark:text-amber-300">
-              Chuẩn bị bật ra ngay câu đầu tiên...
+              {micStatus === 'requesting'
+                ? 'Đang mở quyền Micro...'
+                : 'Chuẩn bị bật ra ngay câu đầu tiên...'}
             </p>
           </div>
         ) : (
           <div className="mt-7 space-y-5 sm:mt-8 sm:space-y-6">
             <div className="flex flex-col items-center justify-center rounded-2xl border border-teal-100 bg-teal-50/50 p-5 dark:border-teal-900/60 dark:bg-teal-950/30 sm:p-6">
               <div className="relative flex h-20 w-20 items-center justify-center">
-                <span className="absolute inset-0 animate-ping rounded-full bg-teal-400/30" />
-                <div className="relative flex h-16 w-16 items-center justify-center rounded-full bg-teal-600 text-white shadow-md">
+                {micStatus === 'recording' && (
+                  <span
+                    className={`absolute inset-2 rounded-full transition-transform duration-75 ${
+                      isVoiceActive ? 'bg-emerald-400/35' : 'bg-teal-400/25'
+                    }`}
+                    style={{ transform: `scale(${ringScale})` }}
+                  />
+                )}
+                <div
+                  className={`relative flex h-16 w-16 items-center justify-center rounded-full text-white shadow-md transition-colors ${
+                    micStatus === 'recording' && isVoiceActive
+                      ? 'bg-emerald-600'
+                      : 'bg-teal-600'
+                  }`}
+                >
                   {micStatus === 'recording' ? (
                     <Mic className="h-7 w-7" />
                   ) : (
@@ -270,15 +365,38 @@ export const PhaseReflex: React.FC<PhaseReflexProps> = ({
                 </div>
               </div>
 
-              <div className="mt-4 text-center">
+              {micStatus === 'recording' && (
+                <div className="mt-3">
+                  <VoiceLevelBars
+                    level={inputLevel}
+                    isVoiceActive={isVoiceActive}
+                    barCount={9}
+                  />
+                </div>
+              )}
+
+              <div className="mt-3 text-center">
                 <p className="font-mono text-2xl font-bold text-teal-800 dark:text-teal-200">
                   {speakLeft}s
                 </p>
-                <p className="mt-1 text-xs font-medium text-slate-600 dark:text-slate-400">
+                <p
+                  className={`mt-1 text-xs font-medium ${
+                    micStatus === 'recording' && (hadVoiceInClip || isVoiceActive)
+                      ? 'text-emerald-700 dark:text-emerald-300'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
                   {micStatus === 'recording'
-                    ? 'Đang tự động thu âm — hãy nói thành tiếng ngay!'
+                    ? hadVoiceInClip || isVoiceActive
+                      ? '✅ Đang nhận giọng nói của bạn — hãy tiếp tục nói!'
+                      : '🎙️ Đang lắng nghe — hãy nói thành tiếng ngay!'
                     : 'Chế độ yên tĩnh / Không Mic — vẫn nói thành tiếng hoặc nói thầm theo nhịp!'}
                 </p>
+                {micStatus === 'recording' && activeDeviceLabel && (
+                  <p className="mt-1 truncate text-[11px] text-slate-400 dark:text-slate-500">
+                    Micro: {activeDeviceLabel}
+                  </p>
+                )}
               </div>
 
               <div className="mt-4 h-2 w-full max-w-sm overflow-hidden rounded-full bg-teal-100 dark:bg-teal-950">
@@ -287,6 +405,24 @@ export const PhaseReflex: React.FC<PhaseReflexProps> = ({
                   style={{ width: `${(speakLeft / SPEAK_WINDOW_SECONDS) * 100}%` }}
                 />
               </div>
+
+              {isMicSilentWarning && (
+                <div className="mt-4 flex w-full max-w-md flex-col items-start justify-between gap-2.5 rounded-xl border border-amber-300 bg-amber-50 p-3 text-left dark:border-amber-800 dark:bg-amber-950/60 sm:flex-row sm:items-center">
+                  <div className="flex items-start gap-2 text-xs text-amber-900 dark:text-amber-200">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                    <span>
+                      Chưa nhận được âm thanh từ Micro! Có thể Mic đang bị tắt tiếng hoặc chọn nhầm thiết bị.
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onOpenMicCheck}
+                    className="shrink-0 rounded-lg bg-amber-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-amber-700"
+                  >
+                    Kiểm tra / Đổi Mic
+                  </button>
+                </div>
+              )}
             </div>
 
             <div className="flex flex-col items-stretch justify-between gap-3 sm:flex-row sm:items-center">

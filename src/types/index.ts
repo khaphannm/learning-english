@@ -62,5 +62,6 @@ export interface AppSettings {
   chimesEnabled: boolean;
   silentMode: boolean;
   darkMode: boolean;
+  micDeviceId: string;
   phaseDurations: PhaseDurations;
 }

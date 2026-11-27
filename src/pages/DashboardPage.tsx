@@ -1,15 +1,20 @@
 import React, { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
+  ArrowRight,
   BookmarkCheck,
   CalendarCheck,
+  CheckCircle2,
   Clock,
   Flame,
+  Mic,
+  MicOff,
   Play,
   Sparkles,
   Timer,
   Zap,
 } from 'lucide-react';
+import { MicCheckModal } from '../components/MicCheckModal';
 import { Navbar } from '../components/Navbar';
 import { SEED_LESSON_PACKS } from '../data/seedData';
 import { useAppStore } from '../hooks/useAppStore';
@@ -29,7 +34,11 @@ export const DashboardPage: React.FC = () => {
     totalSpeakingMinutes,
     dueChunks,
     todayCompleted,
+    settings,
+    micVerified,
   } = useAppStore();
+
+  const [isMicCheckOpen, setIsMicCheckOpen] = useState(false);
 
   const recommendedPillar = useMemo(() => getRecommendedPillar(), []);
   const [selectedPillar, setSelectedPillar] = useState<Pillar>(recommendedPillar);
@@ -133,7 +142,10 @@ export const DashboardPage: React.FC = () => {
             </p>
           </div>
 
-          <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-4">
+          <Link
+            to={dueChunks.length > 0 ? '/chunks?review=1' : '/chunks'}
+            className="block rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm transition hover:border-teal-300 hover:bg-teal-50/20 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-teal-700 sm:p-4"
+          >
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
                 Chunk cần ôn
@@ -144,12 +156,12 @@ export const DashboardPage: React.FC = () => {
               {dueChunks.length}{' '}
               <span className="text-sm font-medium text-slate-500">cụm</span>
             </p>
-            <p className="mt-1 truncate text-[11px] text-slate-400 dark:text-slate-500">
+            <p className="mt-1 truncate text-[11px] text-teal-700 dark:text-teal-400">
               {dueChunks.length > 0
-                ? `VD: "${dueChunks[0].phrase}"`
-                : 'Chưa có cụm quá hạn'}
+                ? `Ôn ngay: "${dueChunks[0].phrase}" →`
+                : 'Mở kho Chunks →'}
             </p>
-          </div>
+          </Link>
         </section>
 
         {/* Primary Launcher Card */}
@@ -258,6 +270,43 @@ export const DashboardPage: React.FC = () => {
               Bài đang chọn: <strong className="text-slate-700 dark:text-slate-200">{activePack?.title}</strong>
             </span>
           </div>
+
+          {/* Microphone Readiness Strip */}
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-slate-200/80 bg-slate-50/80 px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-800/60">
+            <div className="flex min-w-0 items-center gap-2 text-xs">
+              {settings.silentMode ? (
+                <>
+                  <MicOff className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                  <span className="text-slate-700 dark:text-slate-300">
+                    Đang bật <strong>Chế độ yên tĩnh</strong> (không thu âm giọng nói).
+                  </span>
+                </>
+              ) : micVerified ? (
+                <>
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  <span className="font-medium text-emerald-800 dark:text-emerald-300">
+                    Micro đã sẵn sàng thu âm giọng nói của bạn
+                  </span>
+                </>
+              ) : (
+                <>
+                  <Mic className="h-4 w-4 shrink-0 text-teal-600 dark:text-teal-400" />
+                  <span className="text-slate-600 dark:text-slate-300">
+                    Đảm bảo Micro thu được giọng bạn trước khi vào phiên 20 phút
+                  </span>
+                </>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setIsMicCheckOpen(true)}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-teal-700 shadow-sm transition hover:bg-teal-50 dark:border-slate-700 dark:bg-slate-900 dark:text-teal-300 dark:hover:bg-slate-800"
+            >
+              <Mic className="h-3.5 w-3.5" />
+              <span>{micVerified && !settings.silentMode ? 'Kiểm tra lại' : 'Kiểm tra Micro'}</span>
+            </button>
+          </div>
         </section>
 
         {/* Standalone Mode Shortcuts */}
@@ -302,9 +351,18 @@ export const DashboardPage: React.FC = () => {
         {/* Recent History + Roadmap Snapshot */}
         <section className="grid gap-4 md:grid-cols-2">
           <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-5">
-            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-              Nhật ký buổi tập gần đây
-            </h3>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                Nhật ký buổi tập gần đây
+              </h3>
+              <Link
+                to="/progress"
+                className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 hover:text-teal-800 dark:text-teal-400"
+              >
+                <span>Xem chi tiết</span>
+                <ArrowRight className="h-3 w-3" />
+              </Link>
+            </div>
             {sessions.length === 0 ? (
               <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">
                 Chưa có buổi tập nào được lưu. Hoàn thành phiên đầu tiên để bắt đầu chuỗi ngày của bạn!
@@ -339,13 +397,17 @@ export const DashboardPage: React.FC = () => {
           </div>
 
           <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-5">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                 Cột mốc Stage 2.5 → 5 ({completedMilestones}/{milestones.length})
               </h3>
-              <span className="text-xs text-slate-500 dark:text-slate-400">
-                {dueChunks.length} chunk đến hạn
-              </span>
+              <Link
+                to="/progress"
+                className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 hover:text-teal-800 dark:text-teal-400"
+              >
+                <span>Xem chi tiết</span>
+                <ArrowRight className="h-3 w-3" />
+              </Link>
             </div>
             <ul className="mt-3 space-y-2">
               {milestones.slice(0, 4).map((m) => (
@@ -363,6 +425,8 @@ export const DashboardPage: React.FC = () => {
           </div>
         </section>
       </main>
+
+      <MicCheckModal isOpen={isMicCheckOpen} onClose={() => setIsMicCheckOpen(false)} />
     </div>
   );
 };

@@ -3,6 +3,8 @@ import {
   ArrowRight,
   Bookmark,
   BookmarkCheck,
+  CheckCircle2,
+  Mic,
   Pause,
   Play,
   Repeat,
@@ -17,8 +19,10 @@ interface PhaseInputProps {
   pack: DailyLessonPack;
   featuredChunks: ChunkItem[];
   settings: AppSettings;
+  micVerified: boolean;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onToggleChunkInBank: (chunkId: string) => void;
+  onOpenMicCheck: () => void;
   onCompletePhase: () => void;
 }
 
@@ -28,8 +32,10 @@ export const PhaseInput: React.FC<PhaseInputProps> = ({
   pack,
   featuredChunks,
   settings,
+  micVerified,
   onUpdateSettings,
   onToggleChunkInBank,
+  onOpenMicCheck,
   onCompletePhase,
 }) => {
   const [loopEnabled, setLoopEnabled] = useState(false);
@@ -354,7 +360,31 @@ export const PhaseInput: React.FC<PhaseInputProps> = ({
         </div>
       </div>
 
-      <div className="flex justify-end">
+      <div className="flex flex-col-reverse gap-2.5 sm:flex-row sm:items-center sm:justify-end">
+        {!settings.silentMode && (
+          <button
+            type="button"
+            onClick={onOpenMicCheck}
+            className={`inline-flex w-full items-center justify-center gap-1.5 rounded-xl border px-4 py-3 text-xs font-semibold transition sm:w-auto ${
+              micVerified
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
+            }`}
+          >
+            {micVerified ? (
+              <>
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                <span>Micro sẵn sàng (Kiểm tra lại)</span>
+              </>
+            ) : (
+              <>
+                <Mic className="h-4 w-4 shrink-0 text-teal-600 dark:text-teal-400" />
+                <span>Kiểm tra Micro trước khi nói</span>
+              </>
+            )}
+          </button>
+        )}
+
         <button
           type="button"
           onClick={() => {

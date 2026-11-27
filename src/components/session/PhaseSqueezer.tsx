@@ -1,18 +1,37 @@
-import React, { useEffect, useState } from 'react';
-import { ArrowRight, HelpCircle, Mic, MicOff, Play, RotateCcw, Wind } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  HelpCircle,
+  Mic,
+  MicOff,
+  Play,
+  RotateCcw,
+  Wind,
+} from 'lucide-react';
 import { RecordedClip, RecorderStatus, StartRecordingMeta } from '../../hooks/useRecorder';
 import { AppSettings, ChunkItem, DailyLessonPack } from '../../types';
-import { playPhaseChangeChime, playStartSpeakingChime } from '../../utils/sound';
 import { formatTimeMMSS } from '../../utils/dateUtils';
+import { playPhaseChangeChime, playStartSpeakingChime } from '../../utils/sound';
+import { VoiceLevelBars } from '../MicCheckModal';
 
 interface PhaseSqueezerProps {
   pack: DailyLessonPack;
   featuredChunks: ChunkItem[];
   settings: AppSettings;
   micStatus: RecorderStatus;
+  inputLevel: number;
+  isVoiceActive: boolean;
+  hadVoiceInClip: boolean;
+  isMicSilentWarning: boolean;
+  activeDeviceLabel: string;
+  isMicCheckOpen: boolean;
+  prepareMic: () => Promise<boolean>;
   startRecording: (meta: StartRecordingMeta) => Promise<boolean>;
   stopRecording: () => Promise<RecordedClip | null>;
   abortRecording: () => void;
+  onOpenMicCheck: () => void;
+  onRoundClipRecorded?: (clip: RecordedClip) => void;
   onSpeakingTick: (isSpeaking: boolean) => void;
   onCompleteSqueezer: (round3Clip: RecordedClip | null) => void;
 }
@@ -21,13 +40,20 @@ type SqueezerStage = 'ready' | 'round1' | 'rest1' | 'round2' | 'rest2' | 'round3
 
 const STAGE_CONFIG: Record<
   Exclude<SqueezerStage, 'ready'>,
-  { label: string; subtitle: string; durationSec: number; isRest: boolean }
+  {
+    label: string;
+    subtitle: string;
+    durationSec: number;
+    isRest: boolean;
+    recordLabel?: string;
+  }
 > = {
   round1: {
     label: 'Lượt 1 / 3 — 2 Phút (120s)',
     subtitle: 'Kể đầy đủ câu chuyện, ưu tiên nói trôi chảy không dừng lại tự sửa.',
     durationSec: 120,
     isRest: false,
+    recordLabel: 'Pha 3 • Lượt 1 (120s)',
   },
   rest1: {
     label: 'Thở & Reset (15s)',
@@ -40,10 +66,11 @@ const STAGE_CONFIG: Record<
     subtitle: 'Cùng nội dung đó — cắt bớt ngập ngừng, nối ý mượt hơn!',
     durationSec: 90,
     isRest: false,
+    recordLabel: 'Pha 3 • Lượt 2 (90s)',
   },
   rest2: {
     label: 'Thở & Reset (15s)',
-    subtitle: 'Lượt cuối 60 giây sẽ tự động thu âm để bạn nghe lại ở Pha 4.',
+    subtitle: 'Lượt cuối 60 giây sẽ thu âm để bạn đối chiếu và nghe lại ở Pha 4.',
     durationSec: 15,
     isRest: true,
   },
@@ -52,6 +79,7 @@ const STAGE_CONFIG: Record<
     subtitle: 'Nén gọn hết cỡ, giữ nhịp đều và tự tin như đang nói chuyện thật!',
     durationSec: 60,
     isRest: false,
+    recordLabel: 'Pha 3 • Lượt 3 (60s)',
   },
 };
 
@@ -60,22 +88,62 @@ export const PhaseSqueezer: React.FC<PhaseSqueezerProps> = ({
   featuredChunks,
   settings,
   micStatus,
+  inputLevel,
+  isVoiceActive,
+  hadVoiceInClip,
+  isMicSilentWarning,
+  activeDeviceLabel,
+  isMicCheckOpen,
+  prepareMic,
   startRecording,
   stopRecording,
   abortRecording,
+  onOpenMicCheck,
+  onRoundClipRecorded,
   onSpeakingTick,
   onCompleteSqueezer,
 }) => {
   const [stage, setStage] = useState<SqueezerStage>('ready');
   const [secondsLeft, setSecondsLeft] = useState(STAGE_CONFIG.round1.durationSec);
   const [openHintId, setOpenHintId] = useState<string | null>(null);
+  const transitioningRef = useRef(false);
 
   const isActiveSpeaking = stage === 'round1' || stage === 'round2' || stage === 'round3';
 
+  // Pre-warm mic on mount so Round 1 starts recording immediately
   useEffect(() => {
-    onSpeakingTick(isActiveSpeaking);
+    if (!settings.silentMode && !isMicCheckOpen && micStatus === 'idle') {
+      void prepareMic();
+    }
+  }, [settings.silentMode, isMicCheckOpen, micStatus, prepareMic]);
+
+  // If user closed MicCheckModal during an active speaking round, resume recording
+  useEffect(() => {
+    if (
+      !isMicCheckOpen &&
+      isActiveSpeaking &&
+      !settings.silentMode &&
+      micStatus === 'ready' &&
+      (stage === 'round1' || stage === 'round2' || stage === 'round3')
+    ) {
+      const recLabel = STAGE_CONFIG[stage].recordLabel;
+      if (recLabel) {
+        void startRecording({ label: recLabel, phase: 'squeezer' });
+      }
+    }
+  }, [
+    isMicCheckOpen,
+    isActiveSpeaking,
+    settings.silentMode,
+    micStatus,
+    stage,
+    startRecording,
+  ]);
+
+  useEffect(() => {
+    onSpeakingTick(isActiveSpeaking && !isMicCheckOpen);
     return () => onSpeakingTick(false);
-  }, [isActiveSpeaking, onSpeakingTick]);
+  }, [isActiveSpeaking, isMicCheckOpen, onSpeakingTick]);
 
   useEffect(() => {
     return () => {
@@ -84,6 +152,7 @@ export const PhaseSqueezer: React.FC<PhaseSqueezerProps> = ({
   }, [abortRecording]);
 
   const enterStage = async (next: SqueezerStage) => {
+    transitioningRef.current = false;
     if (next === 'ready') {
       abortRecording();
       setStage('ready');
@@ -94,12 +163,10 @@ export const PhaseSqueezer: React.FC<PhaseSqueezerProps> = ({
     setSecondsLeft(cfg.durationSec);
     setStage(next);
 
-    if (next === 'round1' || next === 'round2') {
-      playStartSpeakingChime(settings.chimesEnabled);
-    } else if (next === 'round3') {
+    if (!cfg.isRest && cfg.recordLabel) {
       playStartSpeakingChime(settings.chimesEnabled);
       await startRecording({
-        label: 'Pha 3 • Lượt 3 (60s)',
+        label: cfg.recordLabel,
         phase: 'squeezer',
       });
     } else {
@@ -108,23 +175,34 @@ export const PhaseSqueezer: React.FC<PhaseSqueezerProps> = ({
   };
 
   useEffect(() => {
-    if (stage === 'ready') return;
+    if (stage === 'ready' || isMicCheckOpen || micStatus === 'requesting') return;
 
     const interval = window.setInterval(() => {
       setSecondsLeft((prev) => Math.max(0, prev - 1));
     }, 1000);
 
     return () => window.clearInterval(interval);
-  }, [stage]);
+  }, [stage, isMicCheckOpen, micStatus]);
 
   useEffect(() => {
-    if (stage === 'ready' || secondsLeft > 0) return;
+    if (stage === 'ready' || secondsLeft > 0 || transitioningRef.current) return;
+    transitioningRef.current = true;
 
-    if (stage === 'round1') void enterStage('rest1');
-    else if (stage === 'rest1') void enterStage('round2');
-    else if (stage === 'round2') void enterStage('rest2');
-    else if (stage === 'rest2') void enterStage('round3');
-    else if (stage === 'round3') {
+    if (stage === 'round1') {
+      void stopRecording().then((clip) => {
+        if (clip) onRoundClipRecorded?.(clip);
+        void enterStage('rest1');
+      });
+    } else if (stage === 'rest1') {
+      void enterStage('round2');
+    } else if (stage === 'round2') {
+      void stopRecording().then((clip) => {
+        if (clip) onRoundClipRecorded?.(clip);
+        void enterStage('rest2');
+      });
+    } else if (stage === 'rest2') {
+      void enterStage('round3');
+    } else if (stage === 'round3') {
       void stopRecording().then((clip) => {
         onCompleteSqueezer(clip);
       });
@@ -134,7 +212,7 @@ export const PhaseSqueezer: React.FC<PhaseSqueezerProps> = ({
 
   const handleRestartCurrentRound = () => {
     if (stage === 'ready') return;
-    if (stage === 'round3') {
+    if (isActiveSpeaking) {
       abortRecording();
     }
     void enterStage(stage);
@@ -199,16 +277,29 @@ export const PhaseSqueezer: React.FC<PhaseSqueezerProps> = ({
         {stage === 'ready' ? (
           <div className="space-y-4">
             <p className="text-sm text-slate-600 dark:text-slate-300">
-              Bạn sẽ kể cùng một câu chuyện qua 3 lượt nén thời gian: <strong>120s → 90s → 60s</strong> (nghỉ 15s giữa các lượt). Lượt 3 sẽ tự thu âm để bạn kiểm tra lại ở Pha 4.
+              Bạn sẽ kể cùng một câu chuyện qua 3 lượt nén thời gian:{' '}
+              <strong>120s → 90s → 60s</strong> (nghỉ 15s giữa các lượt). Các lượt nói sẽ tự thu âm để bạn kiểm tra lại ở Pha 4.
             </p>
-            <button
-              type="button"
-              onClick={() => void enterStage('round1')}
-              className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-teal-600 px-6 py-3 text-base font-semibold text-white shadow-sm transition hover:bg-teal-700 sm:w-auto"
-            >
-              <Play className="h-5 w-5" />
-              <span>Bắt đầu Lượt 1 (120s)</span>
-            </button>
+            <div className="flex flex-col items-center justify-center gap-2.5 sm:flex-row">
+              {!settings.silentMode && (
+                <button
+                  type="button"
+                  onClick={onOpenMicCheck}
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 sm:w-auto"
+                >
+                  <Mic className="h-4 w-4 text-teal-600 dark:text-teal-400" />
+                  <span>Kiểm tra Micro</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => void enterStage('round1')}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-teal-600 px-6 py-3 text-base font-semibold text-white shadow-sm transition hover:bg-teal-700 sm:w-auto"
+              >
+                <Play className="h-5 w-5" />
+                <span>Bắt đầu Lượt 1 (120s)</span>
+              </button>
+            </div>
           </div>
         ) : (
           <div className="space-y-5">
@@ -217,14 +308,16 @@ export const PhaseSqueezer: React.FC<PhaseSqueezerProps> = ({
                 className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${
                   activeCfg?.isRest
                     ? 'bg-sky-50 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300'
-                    : stage === 'round3'
-                      ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
-                      : 'bg-teal-50 text-teal-700 dark:bg-teal-950/60 dark:text-teal-300'
+                    : micStatus === 'recording' && isVoiceActive
+                      ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                      : stage === 'round3'
+                        ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                        : 'bg-teal-50 text-teal-700 dark:bg-teal-950/60 dark:text-teal-300'
                 }`}
               >
                 {activeCfg?.isRest ? (
                   <Wind className="h-3.5 w-3.5" />
-                ) : stage === 'round3' && micStatus === 'recording' ? (
+                ) : micStatus === 'recording' ? (
                   <Mic className="h-3.5 w-3.5 animate-pulse" />
                 ) : (
                   <MicOff className="h-3.5 w-3.5 opacity-70" />
@@ -239,6 +332,50 @@ export const PhaseSqueezer: React.FC<PhaseSqueezerProps> = ({
                 {activeCfg?.subtitle}
               </p>
             </div>
+
+            {!activeCfg?.isRest && micStatus === 'recording' && (
+              <div className="mx-auto flex max-w-md flex-col items-center gap-2 rounded-xl border border-slate-100 bg-slate-50/80 px-4 py-3 dark:border-slate-800 dark:bg-slate-800/50">
+                <VoiceLevelBars
+                  level={inputLevel}
+                  isVoiceActive={isVoiceActive}
+                  barCount={9}
+                />
+                <p
+                  className={`text-xs font-medium ${
+                    hadVoiceInClip || isVoiceActive
+                      ? 'text-emerald-700 dark:text-emerald-300'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  {hadVoiceInClip || isVoiceActive
+                    ? '✅ Đang nhận giọng nói của bạn — giữ nhịp đều nhé!'
+                    : '🎙️ Đang thu âm — hãy nói thành tiếng ngay!'}
+                </p>
+                {activeDeviceLabel && (
+                  <p className="truncate text-[11px] text-slate-400 dark:text-slate-500">
+                    Micro: {activeDeviceLabel}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {!activeCfg?.isRest && isMicSilentWarning && (
+              <div className="mx-auto flex max-w-md flex-col items-start justify-between gap-2.5 rounded-xl border border-amber-300 bg-amber-50 p-3 text-left dark:border-amber-800 dark:bg-amber-950/60 sm:flex-row sm:items-center">
+                <div className="flex items-start gap-2 text-xs text-amber-900 dark:text-amber-200">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                  <span>
+                    Chưa nhận được âm thanh từ Micro! Có thể Mic đang tắt tiếng hoặc chọn nhầm thiết bị.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={onOpenMicCheck}
+                  className="shrink-0 rounded-lg bg-amber-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-amber-700"
+                >
+                  Kiểm tra / Đổi Mic
+                </button>
+              </div>
+            )}
 
             {activeCfg && (
               <div className="mx-auto h-2.5 w-full max-w-md overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
